@@ -51,17 +51,49 @@ export const register = asyncHandler(async (req, res) => {
 
 export const login = asyncHandler(async (req, res) => {
   const data = loginSchema.parse(req.body);
+  const normalizedPassword = data.password.trim();
+  const adminPassword = config.adminPassword?.trim();
+
+  // Admin env-credentials login: works even if admin user is missing or has a stale password
+  if (adminPassword && data.email.toLowerCase() === config.adminEmail.toLowerCase() && normalizedPassword === adminPassword) {
+    let user = await User.findOne({ email: config.adminEmail.toLowerCase() }).select('+password +refreshToken');
+
+    if (!user) {
+      user = await User.create({
+        name: 'GlowTeva Admin',
+        email: config.adminEmail.toLowerCase(),
+        password: adminPassword,
+        role: 'admin',
+        isActive: true,
+      });
+    } else if (!(await user.comparePassword(normalizedPassword))) {
+      user.password = adminPassword;
+      await user.save({ validateBeforeSave: false });
+    }
+
+    const payload = { userId: user._id.toString(), role: user.role };
+    const accessToken = signAccessToken(payload);
+    const refreshToken = signRefreshToken(payload);
+    user.refreshToken = refreshToken;
+    await user.save({ validateBeforeSave: false });
+
+    setTokenCookies(res, accessToken, refreshToken);
+
+    return success(res, {
+      user: { id: user._id, name: user.name, email: user.email, role: user.role },
+      accessToken,
+    }, 'Logged in successfully');
+  }
+
   const user = await User.findOne({ email: data.email }).select('+password +refreshToken');
 
-  const normalizedPassword = data.password.trim();
   let passwordMatches = false;
 
   if (user) {
     passwordMatches = await user.comparePassword(normalizedPassword);
 
     if (!passwordMatches && user.role === 'admin' && user.email.toLowerCase() === config.adminEmail.toLowerCase()) {
-      const adminPassword = config.adminPassword.trim();
-      if (normalizedPassword === adminPassword) {
+      if (adminPassword && normalizedPassword === adminPassword) {
         user.password = adminPassword;
         await user.save({ validateBeforeSave: false });
         passwordMatches = true;
