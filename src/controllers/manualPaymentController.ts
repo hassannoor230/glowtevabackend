@@ -1,12 +1,14 @@
 import { Payment } from '../models/Payment.js';
 import { PaymentHistory } from '../models/PaymentHistory.js';
 import { Order } from '../models/Order.js';
+import { Invoice } from '../models/Invoice.js';
 import { PaymentSettings } from '../models/Settings.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { success, error } from '../utils/apiResponse.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { submitManualPaymentSchema, updatePaymentStatusSchema } from '../validators/payment.js';
 import { createNotification } from '../services/notificationService.js';
+import { syncInvoicePaymentStatus } from '../services/invoiceService.js';
 
 const enabledMethod = (settings: any, method: string) => ({
   BANK_TRANSFER: settings.bankTransferEnabled,
@@ -57,6 +59,7 @@ export const submitManualPayment = asyncHandler(async (req: AuthRequest, res) =>
   order.orderStatus = 'PAYMENT_PENDING';
   order.statusHistory.push({ status: 'PAYMENT_PENDING', note: 'Payment submitted for verification', updatedBy: req.user!.userId as any, createdAt: new Date() });
   await order.save();
+  await syncInvoicePaymentStatus(order._id.toString(), order.paymentStatus);
 
   await createNotification(req.user!.userId, {
     type: 'PAYMENT',
@@ -123,6 +126,11 @@ export const updatePaymentStatus = asyncHandler(async (req: AuthRequest, res) =>
   }
   order.statusHistory.push({ status: order.orderStatus, note: data.note || `Payment ${data.status.toLowerCase()}`, updatedBy: req.user!.userId as any, createdAt: new Date() });
   await order.save();
+
+  const invoicePaymentStatus =
+    data.status === 'CONFIRMED' || data.status === 'RECEIVED' ? 'paid' : data.status === 'NOT_RECEIVED' || data.status === 'REJECTED' ? 'failed' : 'pending';
+  await Invoice.findOneAndUpdate({ order: order._id }, { $set: { paymentStatus: invoicePaymentStatus } });
+  await syncInvoicePaymentStatus(order._id.toString(), order.paymentStatus);
 
   const messages: Record<string, string> = {
     CONFIRMED: `Your payment for order #${order.orderNumber} has been verified.`,

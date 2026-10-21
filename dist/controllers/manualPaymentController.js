@@ -4,11 +4,13 @@ exports.enabledMethod = exports.updatePaymentStatus = exports.getPaymentForAdmin
 const Payment_js_1 = require("../models/Payment.js");
 const PaymentHistory_js_1 = require("../models/PaymentHistory.js");
 const Order_js_1 = require("../models/Order.js");
+const Invoice_js_1 = require("../models/Invoice.js");
 const Settings_js_1 = require("../models/Settings.js");
 const asyncHandler_js_1 = require("../utils/asyncHandler.js");
 const apiResponse_js_1 = require("../utils/apiResponse.js");
 const payment_js_1 = require("../validators/payment.js");
 const notificationService_js_1 = require("../services/notificationService.js");
+const invoiceService_js_1 = require("../services/invoiceService.js");
 const enabledMethod = (settings, method) => ({
     BANK_TRANSFER: settings.bankTransferEnabled,
     JAZZCASH: settings.jazzcashEnabled,
@@ -51,6 +53,7 @@ exports.submitManualPayment = (0, asyncHandler_js_1.asyncHandler)(async (req, re
     order.orderStatus = 'PAYMENT_PENDING';
     order.statusHistory.push({ status: 'PAYMENT_PENDING', note: 'Payment submitted for verification', updatedBy: req.user.userId, createdAt: new Date() });
     await order.save();
+    await (0, invoiceService_js_1.syncInvoicePaymentStatus)(order._id.toString(), order.paymentStatus);
     await (0, notificationService_js_1.createNotification)(req.user.userId, {
         type: 'PAYMENT',
         title: 'Payment submitted',
@@ -117,6 +120,9 @@ exports.updatePaymentStatus = (0, asyncHandler_js_1.asyncHandler)(async (req, re
     }
     order.statusHistory.push({ status: order.orderStatus, note: data.note || `Payment ${data.status.toLowerCase()}`, updatedBy: req.user.userId, createdAt: new Date() });
     await order.save();
+    const invoicePaymentStatus = data.status === 'CONFIRMED' || data.status === 'RECEIVED' ? 'paid' : data.status === 'NOT_RECEIVED' || data.status === 'REJECTED' ? 'failed' : 'pending';
+    await Invoice_js_1.Invoice.findOneAndUpdate({ order: order._id }, { $set: { paymentStatus: invoicePaymentStatus } });
+    await (0, invoiceService_js_1.syncInvoicePaymentStatus)(order._id.toString(), order.paymentStatus);
     const messages = {
         CONFIRMED: `Your payment for order #${order.orderNumber} has been verified.`,
         RECEIVED: `Payment received for order #${order.orderNumber}.`,

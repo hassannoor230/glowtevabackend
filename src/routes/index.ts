@@ -7,6 +7,7 @@ import paymentRoutes from './payments.js';
 import userRoutes from './users.js';
 import journalRoutes from './journal.js';
 import adminRoutes from './admin.js';
+import invoiceRoutes from './invoices.js';
 import miscRoutes from './misc.js';
 import notificationRoutes from './notifications.js';
 
@@ -20,6 +21,7 @@ router.use('/payments', paymentRoutes);
 router.use('/users', userRoutes);
 router.use('/journal', journalRoutes);
 router.use('/notifications', notificationRoutes);
+router.use('/invoices', invoiceRoutes);
 router.use('/admin', adminRoutes);
 router.use('/', miscRoutes);
 

@@ -8,12 +8,21 @@ import * as settings from '../controllers/settingsController.js';
 import * as upload from '../controllers/uploadController.js';
 import * as manualPayment from '../controllers/manualPaymentController.js';
 import * as variant from '../controllers/variantController.js';
+import * as invoice from '../controllers/invoiceController.js';
 import { protect, restrictTo } from '../middleware/auth.js';
 import { uploadSingle } from '../middleware/upload.js';
 
 const router = Router();
 
 router.use(protect, restrictTo('admin'));
+
+// Invoice management
+router.get('/invoices', invoice.getAdminInvoices);
+router.get('/invoices/analytics', invoice.getInvoicesAnalytics);
+router.get('/invoices/export.csv', invoice.exportAdminInvoicesCsv);
+router.get('/invoices/:invoiceNumber/pdf', invoice.getAdminInvoicePdf);
+router.get('/invoices/:invoiceNumber', invoice.getAdminInvoiceByNumber);
+router.put('/invoices/:invoiceNumber/void', invoice.voidAdminInvoice);
 
 // Dashboard & Analytics
 router.get('/stats', admin.getDashboardStats);
@@ -45,6 +54,7 @@ router.get('/orders/:id', admin.getAdminOrderById);
 router.put('/orders/:id', admin.updateOrder);
 router.put('/orders/:id/status', admin.updateOrderStatus);
 router.put('/orders/:id/tracking', admin.updateOrderTracking);
+router.post('/orders/:orderId/reconcile-invoice', invoice.reconcileInvoice);
 
 // Reviews
 router.get('/reviews', admin.getAdminReviews);
@@ -67,6 +77,8 @@ router.put('/settings/hero', settings.updateHeroSettings);
 router.put('/settings/blog', settings.updateBlogSettings);
 router.get('/settings/payment', settings.getPaymentSettings);
 router.put('/settings/payment', settings.updatePaymentSettings);
+router.get('/settings/invoice', settings.getInvoiceSettings);
+router.put('/settings/invoice', settings.updateInvoiceSettings);
 
 // Payments
 router.get('/payments', manualPayment.listPayments);

@@ -71,7 +71,11 @@ const trackingSchema = new mongoose_1.Schema({
 });
 const orderSchema = new mongoose_1.Schema({
     user: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', required: true },
+    idempotencyKey: { type: String, maxlength: 128 },
     orderNumber: { type: String, required: true, unique: true },
+    trackingId: { type: String, required: true, unique: true, index: true },
+    invoiceStatus: { type: String, enum: ['pending', 'issued', 'void'], default: 'pending', required: true },
+    invoiceNumber: { type: String, sparse: true, unique: true },
     items: [orderItemSchema],
     subtotal: { type: Number, required: true },
     shippingCost: { type: Number, default: 0 },
@@ -103,6 +107,7 @@ const orderSchema = new mongoose_1.Schema({
             'OUT_FOR_DELIVERY',
             'DELIVERED',
             'CANCELLED',
+            'FAILED',
             'RETURNED',
             'REFUNDED',
         ],
@@ -114,6 +119,7 @@ const orderSchema = new mongoose_1.Schema({
     statusHistory: { type: [orderStatusHistorySchema], default: [] },
 }, { timestamps: true });
 orderSchema.index({ user: 1, createdAt: -1 });
+orderSchema.index({ user: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ paymentStatus: 1 });
 orderSchema.index({ paymentMethod: 1 });

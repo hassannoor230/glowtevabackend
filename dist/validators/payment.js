@@ -13,6 +13,7 @@ exports.shippingAddressSchema = zod_1.z.object({
     phone: zod_1.z.string().optional(),
 });
 exports.createOrderSchema = zod_1.z.object({
+    idempotencyKey: zod_1.z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
     items: zod_1.z.array(zod_1.z.object({
         productId: zod_1.z.string().min(1),
         variantId: zod_1.z.string().optional(),

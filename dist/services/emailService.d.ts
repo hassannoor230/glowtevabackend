@@ -29,6 +29,8 @@ declare class EmailService {
     sendOrderConfirmation(orderData: {
         orderNumber: string;
         orderId: string;
+        invoiceNumber?: string;
+        trackingId?: string;
         userEmail: string;
         userName: string;
         items: OrderItemEmail[];
@@ -69,6 +71,16 @@ declare class EmailService {
             postalCode: string;
             country: string;
         };
+    }): Promise<boolean>;
+    sendInvoiceReady(orderData: {
+        orderNumber: string;
+        invoiceNumber: string;
+        trackingId: string;
+        userEmail: string;
+        userName: string;
+        total: number;
+        paymentMethod: string;
+        invoiceUrl: string;
     }): Promise<boolean>;
     sendNewsletterWelcome(subscriberEmail: string, adminEmail: string): Promise<boolean>;
     sendNewsletterAdminNotification(subscriberEmail: string): Promise<boolean>;

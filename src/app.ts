@@ -30,7 +30,7 @@ const corsOptions = {
   maxAge: 86400,
   preflightContinue: false,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Idempotency-Key', 'X-Order-Email'],
 };
 
 app.use(cors(corsOptions));

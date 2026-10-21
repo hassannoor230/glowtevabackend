@@ -38,14 +38,14 @@ const auth = __importStar(require("../controllers/authController.js"));
 const auth_js_1 = require("../middleware/auth.js");
 const rateLimiter_js_1 = require("../middleware/rateLimiter.js");
 const router = (0, express_1.Router)();
-router.post('/register', rateLimiter_js_1.authLimiter, auth.register);
-router.post('/login', rateLimiter_js_1.authLimiter, auth.login);
+router.post('/register', rateLimiter_js_1.registrationLimiter, auth.register);
+router.post('/login', rateLimiter_js_1.loginLimiter, auth.login);
 router.post('/refresh', auth.refresh);
 router.post('/logout', auth_js_1.protect, auth.logout);
 router.get('/me', auth_js_1.protect, auth.getMe);
 router.put('/me', auth_js_1.protect, auth.updateProfile);
 router.put('/change-password', auth_js_1.protect, auth.changePassword);
-router.post('/forgot-password', rateLimiter_js_1.authLimiter, auth.forgotPassword);
-router.post('/reset-password', rateLimiter_js_1.authLimiter, auth.resetPassword);
+router.post('/forgot-password', rateLimiter_js_1.passwordRecoveryLimiter, auth.forgotPassword);
+router.post('/reset-password', rateLimiter_js_1.passwordRecoveryLimiter, auth.resetPassword);
 exports.default = router;
 //# sourceMappingURL=auth.js.map

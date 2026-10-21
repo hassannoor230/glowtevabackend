@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { Order } from '../models/Order.js';
+import { IOrder, IOrderItem, Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { Coupon } from '../models/Coupon.js';
 import { User } from '../models/User.js';
@@ -10,26 +10,93 @@ import { Payment } from '../models/Payment.js';
 import { PaymentSettings } from '../models/Settings.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { emailService } from '../services/emailService.js';
+import { createInvoiceForOrder, generateOrderId, generateTrackingId } from '../services/invoiceService.js';
+import { config } from '../config/index.js';
 
-const generateOrderNumber = () => {
-  const date = new Date();
-  const prefix = 'GT';
-  const random = Math.floor(Math.random() * 100000).toString().padStart(5, '0');
-  return `${prefix}${date.getFullYear()}${(date.getMonth() + 1).toString().padStart(2, '0')}${random}`;
-};
+const MAX_IDENTIFIER_RETRIES = 5;
+
+async function createOrderWithRetry<T>(createFn: () => Promise<T>): Promise<T> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < MAX_IDENTIFIER_RETRIES; attempt++) {
+    try {
+      return await createFn();
+    } catch (err: any) {
+      lastError = err;
+      if (err?.code === 11000) continue;
+      throw err;
+    }
+  }
+  throw lastError;
+}
 
 export const createOrder = asyncHandler(async (req: AuthRequest, res) => {
   const data = createOrderSchema.parse(req.body);
+
+  // Idempotency: retrying the same checkout must not create a duplicate order/invoice.
+  if (data.idempotencyKey) {
+    const existing = await Order.findOne({ user: req.user!.userId, idempotencyKey: data.idempotencyKey });
+    if (existing) {
+      if (!(await Payment.exists({ order: existing._id }))) {
+        await Payment.create({
+          order: existing._id,
+          user: req.user!.userId,
+          method: existing.paymentMethod || 'COD',
+          amount: existing.total,
+          status: 'PENDING',
+          transactionId: existing.paymentReference,
+        });
+      }
+      if (existing.invoiceStatus === 'pending') {
+        try {
+          const invoice = await createInvoiceForOrder(existing._id.toString());
+          existing.invoiceStatus = 'issued';
+          existing.invoiceNumber = invoice.invoiceNumber;
+        } catch (invoiceErr) {
+          console.error(`Invoice retry failed for order ${existing.orderNumber}:`, invoiceErr);
+        }
+      }
+      return success(res, existing, 'Order already exists', 200);
+    }
+  }
+
   const paymentMethod = data.paymentMethod || 'COD';
   const paymentSettings = await PaymentSettings.findOne().lean();
-  const methodEnabled = paymentMethod === 'COD' ? paymentSettings?.codEnabled !== false : paymentMethod === 'STRIPE' || Boolean(paymentSettings?.[{
-    BANK_TRANSFER: 'bankTransferEnabled',
-    JAZZCASH: 'jazzcashEnabled',
-    EASYPAISA: 'easypaisaEnabled',
-  }[paymentMethod] as 'bankTransferEnabled' | 'jazzcashEnabled' | 'easypaisaEnabled']);
+  const methodEnabled =
+    paymentMethod === 'COD'
+      ? paymentSettings?.codEnabled !== false
+      : paymentMethod === 'STRIPE' ||
+        Boolean(
+          paymentSettings?.[{
+            BANK_TRANSFER: 'bankTransferEnabled',
+            JAZZCASH: 'jazzcashEnabled',
+            EASYPAISA: 'easypaisaEnabled',
+          }[paymentMethod] as 'bankTransferEnabled' | 'jazzcashEnabled' | 'easypaisaEnabled']
+        );
   if (!methodEnabled) return error(res, 'This payment method is currently unavailable', 400);
+
   let subtotal = 0;
-  const orderItems = [];
+  const orderItems: IOrderItem[] = [];
+  const stockReservations: Array<{
+    stockFilter: Record<string, unknown>;
+    stockUpdate: Record<string, unknown>;
+    product: IOrderItem['product'];
+    variantId?: IOrderItem['variantId'];
+    quantity: number;
+    name: string;
+  }> = [];
+
+  const restoreStock = async (reservations: typeof stockReservations) => {
+    for (const reservation of reservations) {
+      if (reservation.variantId) {
+        await Product.findOneAndUpdate(
+          { _id: reservation.product, 'variants._id': reservation.variantId },
+          { $inc: { 'variants.$.stock': reservation.quantity } }
+        );
+      } else {
+        await Product.findByIdAndUpdate(reservation.product, { $inc: { stock: reservation.quantity } });
+      }
+    }
+  };
 
   for (const item of data.items) {
     const product = await Product.findById(item.productId);
@@ -62,8 +129,14 @@ export const createOrder = asyncHandler(async (req: AuthRequest, res) => {
     } else if (product.stock < item.quantity) {
       return error(res, `Insufficient stock for ${product.name}`, 400);
     }
-    const reserved = await Product.findOneAndUpdate(stockFilter, stockUpdate, { new: true });
-    if (!reserved) return error(res, `The selected variation is no longer available for ${product.name}`, 409);
+    stockReservations.push({
+      stockFilter,
+      stockUpdate,
+      product: product._id,
+      variantId,
+      quantity: item.quantity,
+      name: product.name,
+    });
     const itemSubtotal = price * item.quantity;
     subtotal += itemSubtotal;
     orderItems.push({
@@ -106,22 +179,48 @@ export const createOrder = asyncHandler(async (req: AuthRequest, res) => {
   const tax = 0;
   const total = Math.max(0, subtotal + shippingCost + tax - discount);
 
-  const order = await Order.create({
-    user: req.user!.userId,
-    orderNumber: generateOrderNumber(),
-    items: orderItems,
-    subtotal,
-    shippingCost,
-    discount,
-    tax,
-    total,
-    shippingAddress: data.shippingAddress,
-    paymentStatus: 'pending',
-    paymentMethod,
-    paymentReference: data.paymentReference,
-    orderStatus: paymentMethod !== 'COD' && paymentMethod !== 'STRIPE' ? 'PAYMENT_PENDING' : 'CONFIRMED',
-    couponCode,
-  });
+  const reservedStock: typeof stockReservations = [];
+  for (const reservation of stockReservations) {
+    const reserved = await Product.findOneAndUpdate(reservation.stockFilter, reservation.stockUpdate, { new: true });
+    if (!reserved) {
+      await restoreStock(reservedStock);
+      return error(res, `The selected stock is no longer available for ${reservation.name}`, 409);
+    }
+    reservedStock.push(reservation);
+  }
+
+  const isStripe = paymentMethod === 'STRIPE';
+  let order: IOrder | null = null;
+  try {
+    order = await createOrderWithRetry<IOrder>(async () => {
+      return await Order.create({
+        user: req.user!.userId,
+        idempotencyKey: data.idempotencyKey || undefined,
+        orderNumber: generateOrderId(),
+        trackingId: generateTrackingId(),
+        items: orderItems,
+        subtotal,
+        shippingCost,
+        discount,
+        tax,
+        total,
+        shippingAddress: data.shippingAddress,
+        paymentStatus: 'pending',
+        paymentMethod,
+        paymentReference: data.paymentReference,
+        orderStatus: paymentMethod !== 'COD' && !isStripe ? 'PAYMENT_PENDING' : 'CONFIRMED',
+        couponCode,
+        statusHistory: [{ status: 'ORDER_PLACED', createdAt: new Date() }],
+      });
+    });
+  } catch (orderError) {
+    const existingOrder = data.idempotencyKey
+      ? await Order.findOne({ user: req.user!.userId, idempotencyKey: data.idempotencyKey })
+      : null;
+    await restoreStock(reservedStock);
+    if (existingOrder) return success(res, existingOrder, 'Order already exists', 200);
+    throw orderError;
+  }
 
   await Payment.create({
     order: order._id,
@@ -136,49 +235,87 @@ export const createOrder = asyncHandler(async (req: AuthRequest, res) => {
   const userName = user?.name || 'Valued Customer';
   const userEmail = user?.email || '';
 
-  emailService.sendOrderConfirmation({
-    orderNumber: order.orderNumber,
-    orderId: order._id.toString(),
-    userEmail,
-    userName,
-    items: order.items.map((item) => ({
-      name: item.name,
-      quantity: item.quantity,
-      price: item.price,
-      subtotal: item.subtotal ?? 0,
-      thumbnail: item.thumbnail,
-    })),
-    subtotal,
-    shippingCost,
-    discount,
-    total,
-    paymentMethod,
-    orderStatus: order.orderStatus,
-    shippingAddress: data.shippingAddress,
-  }).catch(console.error);
+  // Generate the invoice automatically after a successful order. Invoice failure
+  // must not roll back the order: it is retried via the reconcile endpoint.
+  let invoiceCreated = false;
+  try {
+    const invoice = await createInvoiceForOrder(order._id.toString());
+    order.invoiceNumber = invoice.invoiceNumber;
+    order.invoiceStatus = 'issued';
+    invoiceCreated = true;
 
-  emailService.sendOrderAdminNotification({
-    orderNumber: order.orderNumber,
-    orderId: order._id.toString(),
-    userName,
-    userEmail,
-    items: order.items.map((item) => ({
-      name: item.name,
-      quantity: item.quantity,
-      price: item.price,
-      subtotal: item.subtotal ?? 0,
-      thumbnail: item.thumbnail,
-    })),
-    subtotal,
-    shippingCost,
-    discount,
-    total,
-    paymentMethod,
-    orderStatus: order.orderStatus,
-    shippingAddress: data.shippingAddress,
-  }).catch(console.error);
+    const baseUrl = config.clientUrl;
+    emailService
+      .sendInvoiceReady({
+        orderNumber: order.orderNumber,
+        invoiceNumber: invoice.invoiceNumber,
+        trackingId: order.trackingId || '',
+        userEmail,
+        userName,
+        total,
+        paymentMethod,
+        invoiceUrl: `${baseUrl}/account/invoices/${invoice.invoiceNumber}`,
+      })
+      .catch(console.error);
+  } catch (invoiceErr: any) {
+    console.error(`Invoice creation failed for order ${order.orderNumber}:`, invoiceErr?.message || invoiceErr);
+    // Order remains valid with invoiceStatus 'pending'; admin/customer can retry via reconcile.
+  }
 
-  return success(res, order, 'Order created', 201);
+  emailService
+    .sendOrderConfirmation({
+      orderNumber: order.orderNumber,
+      orderId: order._id.toString(),
+      invoiceNumber: order.invoiceNumber,
+      trackingId: order.trackingId,
+      userEmail,
+      userName,
+      items: order.items.map((item) => ({
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        subtotal: item.subtotal ?? 0,
+        thumbnail: item.thumbnail,
+      })),
+      subtotal,
+      shippingCost,
+      discount,
+      total,
+      paymentMethod,
+      orderStatus: order.orderStatus,
+      shippingAddress: data.shippingAddress,
+    })
+    .catch(console.error);
+
+  emailService
+    .sendOrderAdminNotification({
+      orderNumber: order.orderNumber,
+      orderId: order._id.toString(),
+      userName,
+      userEmail,
+      items: order.items.map((item) => ({
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        subtotal: item.subtotal ?? 0,
+        thumbnail: item.thumbnail,
+      })),
+      subtotal,
+      shippingCost,
+      discount,
+      total,
+      paymentMethod,
+      orderStatus: order.orderStatus,
+      shippingAddress: data.shippingAddress,
+    })
+    .catch(console.error);
+
+  return success(
+    res,
+    { ...order.toObject(), invoiceGenerated: invoiceCreated },
+    'Order created',
+    201
+  );
 });
 
 export const getMyOrders = asyncHandler(async (req: AuthRequest, res) => {
@@ -203,7 +340,12 @@ export const getAllOrders = asyncHandler(async (req: AuthRequest, res) => {
   if (status) filter.orderStatus = status;
 
   const [orders, total] = await Promise.all([
-    Order.find(filter).populate('user', 'name email').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    Order.find(filter)
+      .populate('user', 'name email')
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
     Order.countDocuments(filter),
   ]);
 

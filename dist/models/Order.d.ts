@@ -35,7 +35,11 @@ export interface ITrackingInfo {
 }
 export interface IOrder extends Document {
     user: mongoose.Types.ObjectId;
+    idempotencyKey?: string;
     orderNumber: string;
+    trackingId: string;
+    invoiceStatus: 'pending' | 'issued' | 'void';
+    invoiceNumber?: string;
     items: IOrderItem[];
     subtotal: number;
     shippingCost: number;
@@ -47,7 +51,7 @@ export interface IOrder extends Document {
     paymentMethod?: 'COD' | 'BANK_TRANSFER' | 'JAZZCASH' | 'EASYPAISA' | 'STRIPE';
     paymentReference?: string;
     paymentIntentId?: string;
-    orderStatus: 'PENDING' | 'PAYMENT_PENDING' | 'PAYMENT_CONFIRMED' | 'CONFIRMED' | 'PROCESSING' | 'PACKED' | 'SHIPPED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED' | 'RETURNED' | 'REFUNDED';
+    orderStatus: 'PENDING' | 'PAYMENT_PENDING' | 'PAYMENT_CONFIRMED' | 'CONFIRMED' | 'PROCESSING' | 'PACKED' | 'SHIPPED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED' | 'FAILED' | 'RETURNED' | 'REFUNDED';
     couponCode?: string;
     notes?: string;
     tracking?: ITrackingInfo;

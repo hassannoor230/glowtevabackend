@@ -4,6 +4,7 @@ import { config } from '../config/index.js';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { Coupon } from '../models/Coupon.js';
+import { Invoice } from '../models/Invoice.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { success, error } from '../utils/apiResponse.js';
 import { AuthRequest } from '../middleware/auth.js';
@@ -52,7 +53,7 @@ export const createCheckoutSession = asyncHandler(async (req: AuthRequest, res) 
     payment_method_types: ['card'],
     mode: 'payment',
     line_items: lineItems,
-    success_url: `${config.clientUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=${order.orderNumber}`,
+    success_url: `${config.clientUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(order.orderNumber)}&orderId=${order._id}`,
     cancel_url: `${config.clientUrl}/checkout?cancelled=true`,
     customer_email: undefined,
     metadata: {
@@ -77,16 +78,16 @@ export const webhook = async (req: Request, res: Response) => {
   if (!stripe) {
     return res.status(503).json({ success: false, message: 'Stripe not configured' });
   }
+  if (!config.stripeWebhookSecret) {
+    return res.status(503).json({ success: false, message: 'Stripe webhook verification is not configured' });
+  }
 
   const sig = req.headers['stripe-signature'] as string;
   let event: Stripe.Event;
 
   try {
-    if (config.stripeWebhookSecret) {
-      event = stripe.webhooks.constructEvent(req.body, sig, config.stripeWebhookSecret);
-    } else {
-      event = req.body as Stripe.Event;
-    }
+    if (!sig) return res.status(400).send('Webhook signature is required');
+    event = stripe.webhooks.constructEvent(req.body, sig, config.stripeWebhookSecret);
   } catch (err: any) {
     console.error('Webhook signature verification failed:', err.message);
     return res.status(400).send(`Webhook Error: ${err.message}`);
@@ -98,16 +99,10 @@ export const webhook = async (req: Request, res: Response) => {
 
     if (orderId) {
       const order = await Order.findById(orderId);
-      if (order && order.paymentStatus !== 'paid') {
+      if (order && order.paymentStatus !== 'paid' && session.payment_status === 'paid') {
         order.paymentStatus = 'paid';
         order.paymentIntentId = session.payment_intent as string;
         await order.save();
-
-        for (const item of order.items) {
-          await Product.findByIdAndUpdate(item.product, {
-            $inc: { stock: -item.quantity },
-          });
-        }
 
         if (order.couponCode) {
           await Coupon.findOneAndUpdate(
@@ -115,6 +110,7 @@ export const webhook = async (req: Request, res: Response) => {
             { $inc: { usedCount: 1 } }
           );
         }
+        await Invoice.updateOne({ order: order._id }, { $set: { paymentStatus: 'paid' } });
       }
     }
   }

@@ -49,14 +49,41 @@ exports.register = (0, asyncHandler_js_1.asyncHandler)(async (req, res) => {
 });
 exports.login = (0, asyncHandler_js_1.asyncHandler)(async (req, res) => {
     const data = auth_js_1.loginSchema.parse(req.body);
-    const user = await User_js_1.User.findOne({ email: data.email }).select('+password +refreshToken');
     const normalizedPassword = data.password.trim();
+    const adminPassword = index_js_1.config.adminPassword?.trim();
+    // Admin env-credentials login: works even if admin user is missing or has a stale password
+    if (adminPassword && data.email.toLowerCase() === index_js_1.config.adminEmail.toLowerCase() && normalizedPassword === adminPassword) {
+        let user = await User_js_1.User.findOne({ email: index_js_1.config.adminEmail.toLowerCase() }).select('+password +refreshToken');
+        if (!user) {
+            user = await User_js_1.User.create({
+                name: 'GlowTeva Admin',
+                email: index_js_1.config.adminEmail.toLowerCase(),
+                password: adminPassword,
+                role: 'admin',
+                isActive: true,
+            });
+        }
+        else if (!(await user.comparePassword(normalizedPassword))) {
+            user.password = adminPassword;
+            await user.save({ validateBeforeSave: false });
+        }
+        const payload = { userId: user._id.toString(), role: user.role };
+        const accessToken = (0, jwt_js_1.signAccessToken)(payload);
+        const refreshToken = (0, jwt_js_1.signRefreshToken)(payload);
+        user.refreshToken = refreshToken;
+        await user.save({ validateBeforeSave: false });
+        setTokenCookies(res, accessToken, refreshToken);
+        return (0, apiResponse_js_1.success)(res, {
+            user: { id: user._id, name: user.name, email: user.email, role: user.role },
+            accessToken,
+        }, 'Logged in successfully');
+    }
+    const user = await User_js_1.User.findOne({ email: data.email }).select('+password +refreshToken');
     let passwordMatches = false;
     if (user) {
         passwordMatches = await user.comparePassword(normalizedPassword);
         if (!passwordMatches && user.role === 'admin' && user.email.toLowerCase() === index_js_1.config.adminEmail.toLowerCase()) {
-            const adminPassword = index_js_1.config.adminPassword.trim();
-            if (normalizedPassword === adminPassword) {
+            if (adminPassword && normalizedPassword === adminPassword) {
                 user.password = adminPassword;
                 await user.save({ validateBeforeSave: false });
                 passwordMatches = true;

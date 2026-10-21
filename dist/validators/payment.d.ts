@@ -28,6 +28,7 @@ export declare const shippingAddressSchema: z.ZodObject<{
     phone?: string | undefined;
 }>;
 export declare const createOrderSchema: z.ZodObject<{
+    idempotencyKey: z.ZodOptional<z.ZodString>;
     items: z.ZodArray<z.ZodObject<{
         productId: z.ZodString;
         variantId: z.ZodOptional<z.ZodString>;
@@ -92,6 +93,7 @@ export declare const createOrderSchema: z.ZodObject<{
         country: "Pakistan";
         phone?: string | undefined;
     };
+    idempotencyKey?: string | undefined;
     paymentMethod?: "COD" | "BANK_TRANSFER" | "JAZZCASH" | "EASYPAISA" | "STRIPE" | undefined;
     paymentReference?: string | undefined;
     couponCode?: string | undefined;
@@ -112,6 +114,7 @@ export declare const createOrderSchema: z.ZodObject<{
         country: "Pakistan";
         phone?: string | undefined;
     };
+    idempotencyKey?: string | undefined;
     paymentMethod?: "COD" | "BANK_TRANSFER" | "JAZZCASH" | "EASYPAISA" | "STRIPE" | undefined;
     paymentReference?: string | undefined;
     couponCode?: string | undefined;

@@ -40,7 +40,11 @@ export interface ITrackingInfo {
 
 export interface IOrder extends Document {
   user: mongoose.Types.ObjectId;
+  idempotencyKey?: string;
   orderNumber: string;
+  trackingId: string;
+  invoiceStatus: 'pending' | 'issued' | 'void';
+  invoiceNumber?: string;
   items: IOrderItem[];
   subtotal: number;
   shippingCost: number;
@@ -52,7 +56,7 @@ export interface IOrder extends Document {
   paymentMethod?: 'COD' | 'BANK_TRANSFER' | 'JAZZCASH' | 'EASYPAISA' | 'STRIPE';
   paymentReference?: string;
   paymentIntentId?: string;
-  orderStatus: 'PENDING' | 'PAYMENT_PENDING' | 'PAYMENT_CONFIRMED' | 'CONFIRMED' | 'PROCESSING' | 'PACKED' | 'SHIPPED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED' | 'RETURNED' | 'REFUNDED';
+  orderStatus: 'PENDING' | 'PAYMENT_PENDING' | 'PAYMENT_CONFIRMED' | 'CONFIRMED' | 'PROCESSING' | 'PACKED' | 'SHIPPED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED' | 'FAILED' | 'RETURNED' | 'REFUNDED';
   couponCode?: string;
   notes?: string;
   tracking?: ITrackingInfo;
@@ -102,7 +106,11 @@ const trackingSchema = new Schema<ITrackingInfo>({
 const orderSchema = new Schema<IOrder>(
   {
     user: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    idempotencyKey: { type: String, maxlength: 128 },
     orderNumber: { type: String, required: true, unique: true },
+    trackingId: { type: String, required: true, unique: true, index: true },
+    invoiceStatus: { type: String, enum: ['pending', 'issued', 'void'], default: 'pending', required: true },
+    invoiceNumber: { type: String, sparse: true, unique: true },
     items: [orderItemSchema],
     subtotal: { type: Number, required: true },
     shippingCost: { type: Number, default: 0 },
@@ -134,6 +142,7 @@ const orderSchema = new Schema<IOrder>(
         'OUT_FOR_DELIVERY',
         'DELIVERED',
         'CANCELLED',
+        'FAILED',
         'RETURNED',
         'REFUNDED',
       ],
@@ -148,6 +157,10 @@ const orderSchema = new Schema<IOrder>(
 );
 
 orderSchema.index({ user: 1, createdAt: -1 });
+orderSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ paymentStatus: 1 });
 orderSchema.index({ paymentMethod: 1 });

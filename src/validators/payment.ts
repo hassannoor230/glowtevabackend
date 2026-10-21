@@ -12,6 +12,7 @@ export const shippingAddressSchema = z.object({
 });
 
 export const createOrderSchema = z.object({
+  idempotencyKey: z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
   items: z.array(z.object({
     productId: z.string().min(1),
     variantId: z.string().optional(),

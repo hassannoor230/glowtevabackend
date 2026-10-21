@@ -211,6 +211,8 @@ class EmailService {
               <p style="font-size:16px;color:#2C3E2D;">Dear ${orderData.userName},</p>
               <p style="font-size:15px;color:#2C3E2D;">Thank you for your order! Your order has been ${orderData.orderStatus === 'CONFIRMED' ? 'confirmed' : 'received'}.</p>
               <p style="font-size:15px;color:#2C3E2D;">Your Order ID: <span class="order-id">${orderData.orderNumber}</span></p>
+              ${orderData.invoiceNumber ? `<p style="font-size:15px;color:#2C3E2D;">Invoice: <span class="order-id">${orderData.invoiceNumber}</span></p>` : ''}
+              ${orderData.trackingId ? `<p style="font-size:15px;color:#2C3E2D;">Tracking ID: <span class="order-id">${orderData.trackingId}</span></p>` : ''}
             </div>
             <div class="section">
               <div class="label">Order Details</div>
@@ -237,7 +239,7 @@ class EmailService {
             <div class="gold-line"></div>
             <div class="footer">
               Payment Method: ${paymentMethodName}<br>
-              You can track your order from your account page.<br>
+              Sign in to your account to view your invoice and use your tracking ID with the email address on your order at ${index_js_1.config.clientUrl}/track-order.<br>
               With botanical care,<br>The GlowTeva Team
             </div>
           </div>
@@ -340,6 +342,60 @@ class EmailService {
             to: index_js_1.config.adminEmail,
             subject: `New Order ${orderData.orderNumber} - ${orderData.userName}`,
             html: adminHtml,
+        });
+    }
+    async sendInvoiceReady(orderData) {
+        const userHtml = `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8">
+          <style>
+            body { font-family: Georgia, serif; line-height: 1.6; color: #2C3E2D; max-width: 600px; margin: 0 auto; padding: 20px; background: #F8F5F0; }
+            .container { background: white; border-radius: 12px; padding: 32px; border: 1px solid #DED7CC; }
+            .header { text-align: center; margin-bottom: 24px; }
+            .logo { font-size: 24px; font-weight: 600; color: #2C3E2D; letter-spacing: 0.15em; }
+            .tagline { color: #C5A46E; font-size: 14px; margin-top: 4px; }
+            .section { margin: 24px 0; }
+            .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: #4A5D4E; margin-bottom: 4px; }
+            .value { font-size: 15px; color: #2C3E2D; }
+            .invoice-id { font-family: monospace; background: #F8F5F0; padding: 2px 8px; border-radius: 4px; font-size: 14px; color: #C5A46E; }
+            .button { display: inline-block; background: #2C3E2D; color: #ffffff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: 600; letter-spacing: 0.05em; margin-top: 12px; }
+            .gold-line { height: 1px; width: 64px; background: #C5A46E; margin: 24px auto; }
+            .footer { text-align: center; margin-top: 24px; padding-top: 24px; border-top: 1px solid #DED7CC; color: #4A5D4E; font-size: 12px; }
+          </style>
+        </head>
+        <body>
+          <div class="container">
+            <div class="header">
+              <div class="logo">GLOWTEVA</div>
+              <div class="tagline">Your invoice is ready</div>
+            </div>
+            <div class="section">
+              <p style="font-size:16px;color:#2C3E2D;">Dear ${orderData.userName},</p>
+              <p style="font-size:15px;color:#2C3E2D;">Thank you for your order! Your invoice has been issued and is available for download.</p>
+              <p style="font-size:15px;color:#2C3E2D;">Order ID: <span class="invoice-id">${orderData.orderNumber}</span></p>
+              <p style="font-size:15px;color:#2C3E2D;">Invoice Number: <span class="invoice-id">${orderData.invoiceNumber}</span></p>
+              <p style="font-size:15px;color:#2C3E2D;">Tracking ID: <span class="invoice-id">${orderData.trackingId}</span></p>
+            </div>
+            <div class="section">
+              <div class="summary-row"><span>Total</span><span>$${orderData.total.toFixed(2)}</span></div>
+              <div class="summary-row"><span>Payment Method</span><span>${orderData.paymentMethod.replace('_', ' ')}</span></div>
+              <a href="${orderData.invoiceUrl}" class="button">Download Invoice</a>
+            </div>
+            <div class="gold-line"></div>
+            <div class="footer">
+              You can track your order from your account page.<br>
+              With botanical care,<br>The GlowTeva Team
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+        return this.sendEmail({
+            to: orderData.userEmail,
+            subject: `Invoice ${orderData.invoiceNumber} - GlowTeva Organics`,
+            html: userHtml,
         });
     }
     async sendNewsletterWelcome(subscriberEmail, adminEmail) {

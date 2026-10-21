@@ -7,8 +7,8 @@ exports.getSessionStatus = exports.webhook = exports.createCheckoutSession = voi
 const stripe_1 = __importDefault(require("stripe"));
 const index_js_1 = require("../config/index.js");
 const Order_js_1 = require("../models/Order.js");
-const Product_js_1 = require("../models/Product.js");
 const Coupon_js_1 = require("../models/Coupon.js");
+const Invoice_js_1 = require("../models/Invoice.js");
 const asyncHandler_js_1 = require("../utils/asyncHandler.js");
 const apiResponse_js_1 = require("../utils/apiResponse.js");
 const stripe = index_js_1.config.stripeSecretKey
@@ -53,7 +53,7 @@ exports.createCheckoutSession = (0, asyncHandler_js_1.asyncHandler)(async (req, 
         payment_method_types: ['card'],
         mode: 'payment',
         line_items: lineItems,
-        success_url: `${index_js_1.config.clientUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=${order.orderNumber}`,
+        success_url: `${index_js_1.config.clientUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(order.orderNumber)}&orderId=${order._id}`,
         cancel_url: `${index_js_1.config.clientUrl}/checkout?cancelled=true`,
         customer_email: undefined,
         metadata: {
@@ -74,15 +74,15 @@ const webhook = async (req, res) => {
     if (!stripe) {
         return res.status(503).json({ success: false, message: 'Stripe not configured' });
     }
+    if (!index_js_1.config.stripeWebhookSecret) {
+        return res.status(503).json({ success: false, message: 'Stripe webhook verification is not configured' });
+    }
     const sig = req.headers['stripe-signature'];
     let event;
     try {
-        if (index_js_1.config.stripeWebhookSecret) {
-            event = stripe.webhooks.constructEvent(req.body, sig, index_js_1.config.stripeWebhookSecret);
-        }
-        else {
-            event = req.body;
-        }
+        if (!sig)
+            return res.status(400).send('Webhook signature is required');
+        event = stripe.webhooks.constructEvent(req.body, sig, index_js_1.config.stripeWebhookSecret);
     }
     catch (err) {
         console.error('Webhook signature verification failed:', err.message);
@@ -93,18 +93,14 @@ const webhook = async (req, res) => {
         const orderId = session.metadata?.orderId;
         if (orderId) {
             const order = await Order_js_1.Order.findById(orderId);
-            if (order && order.paymentStatus !== 'paid') {
+            if (order && order.paymentStatus !== 'paid' && session.payment_status === 'paid') {
                 order.paymentStatus = 'paid';
                 order.paymentIntentId = session.payment_intent;
                 await order.save();
-                for (const item of order.items) {
-                    await Product_js_1.Product.findByIdAndUpdate(item.product, {
-                        $inc: { stock: -item.quantity },
-                    });
-                }
                 if (order.couponCode) {
                     await Coupon_js_1.Coupon.findOneAndUpdate({ code: order.couponCode }, { $inc: { usedCount: 1 } });
                 }
+                await Invoice_js_1.Invoice.updateOne({ order: order._id }, { $set: { paymentStatus: 'paid' } });
             }
         }
     }
